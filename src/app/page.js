@@ -1,69 +1,271 @@
-import Image from "next/image";
+// app/page.jsx
+"use client";
 
-export default function Home() {
+import { useAuth } from "@clerk/nextjs";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import SwingHeader from "@/components/SwingHeader";
+import ProfileBadge from "@/components/ProfileBadge";
+import FilterBar from "@/components/FilterBar";
+import ShowCard from "@/components/ShowCard";
+import {
+  getSeries,
+  getProfile,
+  createSeries,
+  updateSeries,
+  deleteSeries,
+} from "@/lib/api";
+
+function normalizeShow(row) {
+  const image = row.image_url ?? row.img ?? "";
+  return {
+    id: row.id,
+    title: row.title || "Untitled Show",
+    status: row.status || "plan",
+    season: row.season ?? 1,
+    episode: row.episode ?? 0,
+    rating: row.rating ?? 0,
+    img: image,
+    image_url: image,
+    profileid: row.profileid ?? row.ProfileID ?? null,
+  };
+}
+
+export default function HomePage() {
+  const { getToken } = useAuth();
+  const isMountedRef = useRef(true);
+
+  const [shows, setShows] = useState([]);
+  const [profiles, setProfiles] = useState([]);
+  const [profile, setProfile] = useState(null);
+  const [filter, setFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const refreshShows = useCallback(async () => {
+    const token = await getToken().catch(() => null);
+    const seriesData = await getSeries(token);
+    if (isMountedRef.current) {
+      setShows(Array.isArray(seriesData) ? seriesData.map(normalizeShow) : []);
+    }
+  }, [getToken]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function load() {
+      try {
+        setError("");
+        const token = await getToken().catch(() => null);
+        const [seriesData, profileData] = await Promise.all([
+          getSeries(token),
+          getProfile(token),
+        ]);
+
+        if (!active || !isMountedRef.current) return;
+
+        setShows(
+          Array.isArray(seriesData) ? seriesData.map(normalizeShow) : [],
+        );
+        const list = Array.isArray(profileData) ? profileData : [];
+        setProfiles(list);
+        setProfile(list[0] ?? null);
+      } catch (err) {
+        if (active && isMountedRef.current) {
+          setError(err.message);
+        }
+      } finally {
+        if (active && isMountedRef.current) {
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+    return () => {
+      active = false;
+    };
+  }, [getToken]);
+
+  const handleAddShow = useCallback(async () => {
+    const rawTitle = window.prompt("Show title:", "Untitled Show");
+    if (rawTitle === null) return;
+
+    const payload = {
+      title: rawTitle.trim() || "Untitled Show",
+      status: filter === "all" ? "plan" : filter,
+    };
+
+    try {
+      setError("");
+      const token = await getToken().catch(() => null);
+      const created = await createSeries(payload, token);
+
+      if (!isMountedRef.current) return;
+
+      if (created && created.id) {
+        setShows((prev) => [normalizeShow(created), ...prev]);
+      } else {
+        await refreshShows();
+      }
+    } catch (err) {
+      if (isMountedRef.current) setError(err.message);
+    }
+  }, [filter, getToken, refreshShows]);
+
+  const handleUpdateShow = useCallback(
+    async (id, patch) => {
+      const current = shows.find((s) => s.id === id);
+      if (!current) return;
+
+      const hasImagePatch =
+        Object.prototype.hasOwnProperty.call(patch, "image_url") ||
+        Object.prototype.hasOwnProperty.call(patch, "img");
+
+      const nextImg = hasImagePatch
+        ? (patch.image_url ?? patch.img ?? "")
+        : (current.image_url ?? current.img ?? "");
+
+      const merged = {
+        ...current,
+        ...patch,
+        img: nextImg,
+        image_url: nextImg,
+      };
+
+      setShows((prev) => prev.map((s) => (s.id === id ? merged : s)));
+
+      try {
+        setError("");
+        const token = await getToken().catch(() => null);
+        const updated = await updateSeries(
+          id,
+          {
+            title: merged.title,
+            status: merged.status,
+            season: merged.season,
+            episode: merged.episode,
+            rating: merged.rating,
+            img: nextImg,
+            image_url: nextImg,
+            profileid: merged.profileid,
+          },
+          token,
+        );
+
+        if (!isMountedRef.current) return;
+
+        if (updated && updated.id) {
+          setShows((prev) =>
+            prev.map((s) =>
+              s.id === id ? normalizeShow({ ...s, ...updated }) : s,
+            ),
+          );
+        }
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        setError(err.message);
+        await refreshShows().catch(() => {});
+      }
+    },
+    [getToken, refreshShows, shows],
+  );
+
+  const handleDeleteShow = useCallback(
+    async (show) => {
+      if (!window.confirm(`Delete “${show.title}”?`)) return;
+
+      try {
+        setError("");
+        const token = await getToken().catch(() => null);
+        await deleteSeries(show.id, token);
+        if (isMountedRef.current) {
+          setShows((prev) => prev.filter((item) => item.id !== show.id));
+        }
+      } catch (err) {
+        if (isMountedRef.current) setError(err.message);
+      }
+    },
+    [getToken],
+  );
+
+  const visibleShows = useMemo(
+    () => shows.filter((s) => filter === "all" || s.status === filter),
+    [shows, filter],
+  );
+
+  const { watchingCount, doneCount } = useMemo(() => {
+    let watching = 0;
+    let done = 0;
+    for (const s of shows) {
+      if (s.status === "watching") watching += 1;
+      else if (s.status === "done") done += 1;
+    }
+    return { watchingCount: watching, doneCount: done };
+  }, [shows]);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.js
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="relative z-[1] mx-auto max-w-[980px] px-5 pb-20">
+      <SwingHeader />
+
+      <ProfileBadge
+        profile={profile}
+        totalShows={shows.length}
+        watchingCount={watchingCount}
+        doneCount={doneCount}
+      />
+
+      <FilterBar
+        filter={filter}
+        onFilterChange={setFilter}
+        onAddShow={handleAddShow}
+      />
+
+      {error && (
+        <p className="mb-6 rounded-lg border border-[var(--rose-d)] bg-[var(--panel)] px-4 py-2.5 text-sm text-[var(--rose-d)]">
+          {error}
+        </p>
+      )}
+
+      {loading ? (
+        <div className="py-[60px] text-center font-[family-name:var(--font-serif)] text-[1.4rem] italic text-[var(--soft)]">
+          Loading shows...
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+      ) : visibleShows.length > 0 ? (
+        <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-x-[30px] gap-y-[50px] p-0">
+          {visibleShows.map((show) => (
+            <ShowCard
+              key={show.id}
+              show={show}
+              profiles={profiles}
+              onUpdate={handleUpdateShow}
+              onDelete={handleDeleteShow}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+          ))}
+        </ul>
+      ) : (
+        <div className="py-[60px] text-center font-[family-name:var(--font-serif)] text-[1.4rem] italic text-[var(--soft)]">
+          Nothing here yet.
         </div>
-      </main>
-    </div>
+      )}
+
+      <datalist id="seasons">
+        {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+
+      <datalist id="episodes">
+        {Array.from({ length: 31 }, (_, i) => i).map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+    </main>
   );
 }
