@@ -21,17 +21,12 @@ async function request(path, { method = "GET", body, token } = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  let res;
-  try {
-    res = await fetch(`${API_URL}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      cache: "no-store",
-    });
-  } catch (err) {
-    throw new Error(`Cannot reach ${API_URL}${path} (${err.message})`);
-  }
+  const res = await fetch(`${API_URL}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+  });
 
   if (!res.ok) {
     throw new Error(`Request failed (${res.status}) for ${method} ${path}`);
