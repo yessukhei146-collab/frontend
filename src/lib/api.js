@@ -1,7 +1,18 @@
 // lib/api.js
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const rawUrl = (process.env.NEXT_PUBLIC_API_URL || "").trim();
+
+const API_URL = (
+  rawUrl ||
+  (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000")
+).replace(/\/+$/, "");
 
 async function request(path, { method = "GET", body, token } = {}) {
+  if (!API_URL) {
+    throw new Error(
+      "NEXT_PUBLIC_API_URL is not set. Add it in Vercel (frontend project) and redeploy.",
+    );
+  }
+
   const headers = {};
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
