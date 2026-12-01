@@ -1,4 +1,3 @@
-// app/page.jsx
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
@@ -26,12 +25,12 @@ function normalizeShow(row) {
     rating: row.rating ?? 0,
     img: image,
     image_url: image,
-    profileid: row.profileid ?? row.ProfileID ?? null,
+    profileid: row.profileid ?? null,
   };
 }
 
 export default function HomePage() {
-  const { getToken } = useAuth();
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const isMountedRef = useRef(true);
 
   const [shows, setShows] = useState([]);
@@ -48,26 +47,32 @@ export default function HomePage() {
     };
   }, []);
 
+  const authToken = useCallback(async () => {
+    const token = await getToken();
+    if (!token) throw new Error("Not signed in");
+    return token;
+  }, [getToken]);
+
   const refreshShows = useCallback(async () => {
-    const token = await getToken().catch(() => null);
+    const token = await authToken();
     const seriesData = await getSeries(token);
     if (isMountedRef.current) {
       setShows(Array.isArray(seriesData) ? seriesData.map(normalizeShow) : []);
     }
-  }, [getToken]);
+  }, [authToken]);
 
   useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
     let active = true;
 
     async function load() {
       try {
         setError("");
-        const token = await getToken().catch(() => null);
+        const token = await authToken();
         const [seriesData, profileData] = await Promise.all([
           getSeries(token),
           getProfile(token),
         ]);
-
         if (!active || !isMountedRef.current) return;
 
         setShows(
@@ -77,13 +82,9 @@ export default function HomePage() {
         setProfiles(list);
         setProfile(list[0] ?? null);
       } catch (err) {
-        if (active && isMountedRef.current) {
-          setError(err.message);
-        }
+        if (active && isMountedRef.current) setError(err.message);
       } finally {
-        if (active && isMountedRef.current) {
-          setLoading(false);
-        }
+        if (active && isMountedRef.current) setLoading(false);
       }
     }
 
@@ -91,7 +92,7 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [getToken]);
+  }, [isLoaded, isSignedIn, authToken]);
 
   const handleAddShow = useCallback(async () => {
     const rawTitle = window.prompt("Show title:", "Untitled Show");
@@ -104,9 +105,8 @@ export default function HomePage() {
 
     try {
       setError("");
-      const token = await getToken().catch(() => null);
+      const token = await authToken();
       const created = await createSeries(payload, token);
-
       if (!isMountedRef.current) return;
 
       if (created && created.id) {
@@ -117,7 +117,7 @@ export default function HomePage() {
     } catch (err) {
       if (isMountedRef.current) setError(err.message);
     }
-  }, [filter, getToken, refreshShows]);
+  }, [filter, authToken, refreshShows]);
 
   const handleUpdateShow = useCallback(
     async (id, patch) => {
@@ -132,18 +132,12 @@ export default function HomePage() {
         ? (patch.image_url ?? patch.img ?? "")
         : (current.image_url ?? current.img ?? "");
 
-      const merged = {
-        ...current,
-        ...patch,
-        img: nextImg,
-        image_url: nextImg,
-      };
-
+      const merged = { ...current, ...patch, img: nextImg, image_url: nextImg };
       setShows((prev) => prev.map((s) => (s.id === id ? merged : s)));
 
       try {
         setError("");
-        const token = await getToken().catch(() => null);
+        const token = await authToken();
         const updated = await updateSeries(
           id,
           {
@@ -152,7 +146,6 @@ export default function HomePage() {
             season: merged.season,
             episode: merged.episode,
             rating: merged.rating,
-            img: nextImg,
             image_url: nextImg,
             profileid: merged.profileid,
           },
@@ -160,7 +153,6 @@ export default function HomePage() {
         );
 
         if (!isMountedRef.current) return;
-
         if (updated && updated.id) {
           setShows((prev) =>
             prev.map((s) =>
@@ -174,16 +166,15 @@ export default function HomePage() {
         await refreshShows().catch(() => {});
       }
     },
-    [getToken, refreshShows, shows],
+    [authToken, refreshShows, shows],
   );
 
   const handleDeleteShow = useCallback(
     async (show) => {
       if (!window.confirm(`Delete “${show.title}”?`)) return;
-
       try {
         setError("");
-        const token = await getToken().catch(() => null);
+        const token = await authToken();
         await deleteSeries(show.id, token);
         if (isMountedRef.current) {
           setShows((prev) => prev.filter((item) => item.id !== show.id));
@@ -192,7 +183,7 @@ export default function HomePage() {
         if (isMountedRef.current) setError(err.message);
       }
     },
-    [getToken],
+    [authToken],
   );
 
   const visibleShows = useMemo(
