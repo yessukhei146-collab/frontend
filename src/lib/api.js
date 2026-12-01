@@ -3,7 +3,9 @@ const rawUrl = (process.env.NEXT_PUBLIC_API_URL || "").trim();
 
 const API_URL = (
   rawUrl ||
-  (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000")
+  (process.env.NODE_ENV === "production"
+    ? ""
+    : "https://frontend-nine-5526.vercel.app")
 ).replace(/\/+$/, "");
 
 async function request(path, { method = "GET", body, token } = {}) {
